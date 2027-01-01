@@ -21,7 +21,7 @@ Die fertigen Installationspakete stehen direkt unter [**GitHub Releases**](https
 
 - **Desktop-Shell & Backend:** Tauri v2 + Rust (`src-tauri/`)
 - **Datenbank & Volltextsuche:** SQLite (`rusqlite` bundled) im **WAL-Modus** mit **FTS5** (`documents_fts` über Dateiname, Absender und extrahierten Text, automatisch synchronisiert über SQLite-Trigger)
-- **Frontend:** React + TypeScript + Vite (`src/`), 3-Spalten-Layout mit hellem & dunklem Design
+- **Frontend & Live Design-Studio:** React + TypeScript + Vite (`src/`), luftiges Layout mit einklappbarem linken Seitenleistenmenü, kontextuellem 3-Tab-Inspector rechts und integriertem **Design & Styling Studio** (**6 kuratierte Farb-Welten** × **4 Struktur-Stylings**: *Bento Airy*, *Frosted Glass*, *Editorial Sharp*, *Modern Soft* + Akzentfarben & Luftigkeit).
 - **Dateisystem-Sicherheit:** Echte, beliebig tief verschachtelte Ordner im lokalen Tresor. `move_document` verschiebt zuerst die Datei auf der Platte und aktualisiert danach SQLite in einer Transaktion — bei Fehlern erfolgt ein automatischer Rollback auf der Platte. Duplikate werden per **SHA-256** abgefangen.
 - **Unterstützte Dateitypen & OCR:** `.pdf` (inkl. **lokalem macOS Vision OCR** für gescannte PDFs ohne Textebene), `.docx`, `.odt`, `.txt`, `.md`, `.csv`, `.xlsx`. Reine Bilddateien (`.jpg`, `.png`, `.heic` usw.) werden standardmäßig ignoriert.
 - **Mehrfachauswahl & Sammel-Sortierung:** Dokumente per **Auswahlrahmen (Gummiband)**, **⌘-Klick**, **⇧-Klick** oder **⌘A** markieren, gesammelt analysieren und alle Vorschläge mit einem Klick einsortieren (oder per Drag-Handle gemeinsam auf einen Ordner ziehen).

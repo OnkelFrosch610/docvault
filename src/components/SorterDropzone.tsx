@@ -9,6 +9,7 @@ import {
   Upload,
 } from "lucide-react";
 import { api, buildFolderTree, flattenFolderTree, IS_MAC, SORTER_SHORTCUT } from "../api";
+import { applyDesignConfig, loadDesignConfig } from "../theme";
 import type { Folder } from "../types";
 
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "heic", "webp", "tiff", "tif"]);
@@ -24,14 +25,7 @@ export const SorterDropzone: React.FC = () => {
   const [statusKind, setStatusKind] = useState<"idle" | "ok" | "err">("idle");
 
   useEffect(() => {
-    const saved = localStorage.getItem("docvault-theme");
-    const theme =
-      saved === "light" || saved === "dark"
-        ? saved
-        : window.matchMedia?.("(prefers-color-scheme: dark)").matches
-          ? "dark"
-          : "light";
-    document.documentElement.setAttribute("data-theme", theme);
+    applyDesignConfig(loadDesignConfig());
     api.listFolders().then(setFolders).catch(() => {});
   }, []);
 

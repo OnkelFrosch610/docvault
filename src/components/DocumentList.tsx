@@ -7,7 +7,6 @@ import {
   Building2,
   Calendar,
   CalendarClock,
-  Camera,
   Check,
   CheckCircle2,
   CheckSquare,
@@ -20,7 +19,6 @@ import {
   GripVertical,
   Hash,
   Lock,
-  Mail,
   Receipt,
   RotateCcw,
   Search,
@@ -30,7 +28,13 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { ALLOWED_EXTENSIONS, formatAsn, formatBytes, formatEuro } from "../api";
+import {
+  ALLOWED_EXTENSIONS,
+  formatAsn,
+  formatBytes,
+  formatEuro,
+  MOD_KEY,
+} from "../api";
 import type {
   ActiveView,
   DocumentStatus,
@@ -80,8 +84,6 @@ interface DocumentListProps {
   onSetSelectedDocumentIds: (ids: number[]) => void;
   onOpenDocument: (documentId: number, fileName: string) => void;
   onImportViaDialog: () => void;
-  onImportPhotosAsPdf: () => void;
-  onImportFromAppleMail: () => void;
   onImportViaBrowserFiles: (files: FileList) => void;
   onClassifyInbox: () => void;
   onClassifySelected: (ids: number[]) => void;
@@ -162,8 +164,6 @@ export const DocumentList: React.FC<DocumentListProps> = ({
   onSetSelectedDocumentIds,
   onOpenDocument,
   onImportViaDialog,
-  onImportPhotosAsPdf,
-  onImportFromAppleMail,
   onImportViaBrowserFiles,
   onClassifyInbox,
   onClassifySelected,
@@ -405,13 +405,73 @@ export const DocumentList: React.FC<DocumentListProps> = ({
     visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id));
 
   return (
-    <section className="pane pane-middle">
+    <section
+      className={`pane pane-middle ${isExternalDragOver ? "external-drag-hover" : ""}`}
+      onDragOver={(e) => {
+        if (!isTrashView && e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        if (!isTrashView && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          onImportViaBrowserFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        accept={ALLOWED_EXTENSIONS.map((e) => `.${e}`).join(",")}
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onImportViaBrowserFiles(e.target.files);
+            e.target.value = "";
+          }
+        }}
+      />
+
+      {/* Full-pane spacious Drop Overlay — only appears while dragging files! */}
+      {!isTrashView && isExternalDragOver && (
+        <div className="pane-drop-overlay">
+          <div className="pane-drop-overlay-card">
+            <Upload size={28} />
+            <strong>
+              {activeFolder
+                ? `Loslassen zum Import in „${activeFolder.name}“`
+                : "Loslassen zum lokalen Import in den Posteingang"}
+            </strong>
+            <span>PDF (inkl. OCR), DOCX, ODT, EML (+ Anhänge), TXT, MD, CSV, XLSX</span>
+          </div>
+        </div>
+      )}
+
       <div className="middle-header">
         <div className="middle-header-top">
           <div className="middle-title-group">
-            <h2>{viewTitle}</h2>
+            <div className="middle-title-row">
+              <h2>{viewTitle}</h2>
+              <span className="view-count-chip">
+                {rows.length} {rows.length === 1 ? "Dokument" : "Dokumente"}
+              </span>
+            </div>
             {activeFolder && (
-              <span className="path-breadcrumb">{activeFolder.relativePath}</span>
+              <div className="middle-subtitle-row">
+                <span className="path-breadcrumb">/{activeFolder.relativePath}</span>
+                {activeFolder.description && (
+                  <span className="folder-desc-inline">· {activeFolder.description}</span>
+                )}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => onEditActiveFolder(activeFolder)}
+                >
+                  <Edit3 size={11} />
+                  <span>Ordner-Info</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -424,7 +484,7 @@ export const DocumentList: React.FC<DocumentListProps> = ({
                   onClick={onEmptyTrash}
                 >
                   <Trash2 size={14} />
-                  <span>Papierkorb leeren ({rows.length})</span>
+                  <span>Leeren ({rows.length})</span>
                 </button>
               )
             ) : (
@@ -435,32 +495,14 @@ export const DocumentList: React.FC<DocumentListProps> = ({
                     className="btn btn-accent btn-sm"
                     onClick={onClassifyInbox}
                     disabled={isClassifying}
-                    title="Alle Dokumente mit Status 'Inbox' lokal analysieren"
+                    title="Alle neuen Dokumente im Posteingang lokal per KI prüfen"
                   >
                     <Sparkles size={14} />
                     <span>
-                      {isClassifying ? "Analysiere..." : `KI-Prüfung (${inboxCount})`}
+                      {isClassifying ? "Analysiere…" : `KI prüfen (${inboxCount})`}
                     </span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onImportFromAppleMail}
-                  title="Markierte E-Mails oder ein Apple-Mail-Postfach (.eml + PDF-Anhänge) 100 % lokal importieren"
-                >
-                  <Mail size={14} />
-                  <span>Mail</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onImportPhotosAsPdf}
-                  title="Kassenbon oder Beleg-Foto (.jpg/.png/.heic) als PDF importieren & per Vision auslesen"
-                >
-                  <Camera size={14} />
-                  <span>Beleg-Foto</span>
-                </button>
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -483,26 +525,7 @@ export const DocumentList: React.FC<DocumentListProps> = ({
           </div>
         )}
 
-        {activeFolder && (
-          <div className="folder-desc-bar">
-            <Sparkles size={13} className="muted-icon" />
-            <span className="folder-desc-text">
-              {activeFolder.description
-                ? activeFolder.description
-                : "Noch keine KI-Beschreibung hinterlegt — Stichwörter helfen bei der Zuordnung."}
-            </span>
-            <button
-              type="button"
-              className="link-btn"
-              onClick={() => onEditActiveFolder(activeFolder)}
-            >
-              <Edit3 size={12} />
-              Bearbeiten
-            </button>
-          </div>
-        )}
-
-        {/* FTS5 Search Bar + Filter Toggle (hidden in Trash & Smart Folder views) */}
+        {/* Calm, spacious Single-Row Search & Collapsible Filter Drawer */}
         {!isTrashView && !isSmartView && (
           <>
             <div className="search-row">
@@ -515,8 +538,8 @@ export const DocumentList: React.FC<DocumentListProps> = ({
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder={
                     hybridSearchEnabled
-                      ? "Hybrid-Suche (Sinn + Volltext + ASN-0001)…"
-                      : "Volltextsuche (FTS5) oder ASN-0001 in Dateiname, Absender & Inhalt..."
+                      ? "Dokumente durchsuchen (Sinn + Volltext + ASN)…"
+                      : "Volltextsuche (FTS5) oder ASN-0001…"
                   }
                 />
                 {searchQuery && (
@@ -532,165 +555,166 @@ export const DocumentList: React.FC<DocumentListProps> = ({
               </div>
               <button
                 type="button"
-                className={`scope-toggle ${hybridSearchEnabled ? "active" : ""}`}
-                onClick={onToggleHybridSearch}
-                title="Hybrid-Suche (FTS5 + lokale Embeddings) — findet Dokumente auch nach Bedeutung, nicht nur nach exakten Wörtern"
-              >
-                <Sparkles size={13} />
-                <span>Hybrid</span>
-              </button>
-              <button
-                type="button"
-                className={`scope-toggle ${showFilters || hasExtraFilters ? "active" : ""}`}
+                className={`scope-toggle ${
+                  showFilters || hasExtraFilters || statusFilter !== "all" ? "active" : ""
+                }`}
                 onClick={() => setShowFilters((v) => !v)}
-                title="Nach Zeitraum & Absender filtern, als Ansicht speichern oder als ZIP exportieren"
+                title="Status, Zeitraum, Absender, Hybrid-Suche & Export ein-/ausblenden"
               >
                 <Filter size={13} />
-                <span>Filter</span>
+                <span>Filter & Export</span>
+                {(hasExtraFilters || statusFilter !== "all") && (
+                  <span className="filter-active-dot" />
+                )}
               </button>
-              {activeView.kind !== "all" && isSearching && (
-                <button
-                  type="button"
-                  className={`scope-toggle ${searchEverywhere ? "active" : ""}`}
-                  onClick={onToggleSearchEverywhere}
-                  title="Zwischen aktuellem Ordner und gesamtem Tresor umschalten"
-                >
-                  {searchEverywhere ? "Gesamter Tresor" : "Nur diese Ansicht"}
-                </button>
-              )}
             </div>
 
-            {/* Collapsible Date / Sender Filter, Save Smart Folder & Tax ZIP Export Bar */}
-            {(showFilters || hasExtraFilters) && (
-              <div className="advanced-filter-bar">
-                <label className="adv-filter-field">
-                  <span>Von</span>
-                  <input
-                    type="date"
-                    className="text-input filter-input-sm"
-                    value={dateFrom}
-                    onChange={(e) => onDateFromChange(e.target.value)}
-                  />
-                </label>
-                <label className="adv-filter-field">
-                  <span>Bis</span>
-                  <input
-                    type="date"
-                    className="text-input filter-input-sm"
-                    value={dateTo}
-                    onChange={(e) => onDateToChange(e.target.value)}
-                  />
-                </label>
-                <label className="adv-filter-field adv-filter-grow">
-                  <span>Absender</span>
-                  <input
-                    type="text"
-                    className="text-input filter-input-sm"
-                    value={senderFilter}
-                    onChange={(e) => onSenderFilterChange(e.target.value)}
-                    placeholder="z. B. Finanzamt, Stadtwerke"
-                  />
-                </label>
-                {hasExtraFilters && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={onResetExtraFilters}
-                    title="Filter zurücksetzen"
-                  >
-                    Zurücksetzen
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  onClick={handleSaveCurrentView}
-                  title="Aktuelle Filter & Suche als Smart Folder in der Seitenleiste speichern"
-                >
-                  <BookmarkPlus size={13} />
-                  <span>Ansicht speichern</span>
-                </button>
-                {visibleIds.length > 0 && (
-                  <>
+            {(showFilters || hasExtraFilters || statusFilter !== "all" || isSearching) && (
+              <div className="filter-drawer-panel">
+                <div className="filter-drawer-top">
+                  <div className="filter-pills">
+                    {(["all", "inbox", "suggested", "filed"] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        className={`filter-pill ${statusFilter === status ? "active" : ""}`}
+                        onClick={() => onStatusFilterChange(status)}
+                      >
+                        {status === "all" ? "Alle" : STATUS_LABELS[status]}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="filter-drawer-toggles">
+                    <button
+                      type="button"
+                      className={`scope-toggle ${hybridSearchEnabled ? "active" : ""}`}
+                      onClick={onToggleHybridSearch}
+                      title="Hybrid-Suche (FTS5 + lokale Embeddings)"
+                    >
+                      <Sparkles size={12} />
+                      <span>Hybrid</span>
+                    </button>
+                    {activeView.kind !== "all" && isSearching && (
+                      <button
+                        type="button"
+                        className={`scope-toggle ${searchEverywhere ? "active" : ""}`}
+                        onClick={onToggleSearchEverywhere}
+                      >
+                        {searchEverywhere ? "Gesamter Tresor" : "Nur diese Ansicht"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(showFilters || hasExtraFilters) && (
+                  <div className="advanced-filter-bar">
+                    <label className="adv-filter-field">
+                      <span>Von</span>
+                      <input
+                        type="date"
+                        className="text-input filter-input-sm"
+                        value={dateFrom}
+                        onChange={(e) => onDateFromChange(e.target.value)}
+                      />
+                    </label>
+                    <label className="adv-filter-field">
+                      <span>Bis</span>
+                      <input
+                        type="date"
+                        className="text-input filter-input-sm"
+                        value={dateTo}
+                        onChange={(e) => onDateToChange(e.target.value)}
+                      />
+                    </label>
+                    <label className="adv-filter-field adv-filter-grow">
+                      <span>Absender</span>
+                      <input
+                        type="text"
+                        className="text-input filter-input-sm"
+                        value={senderFilter}
+                        onChange={(e) => onSenderFilterChange(e.target.value)}
+                        placeholder="z. B. Finanzamt, Stadtwerke"
+                      />
+                    </label>
+                    {hasExtraFilters && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={onResetExtraFilters}
+                      >
+                        Zurücksetzen
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-secondary btn-xs"
-                      onClick={() =>
-                        onExportTaxBundle(
-                          visibleIds,
-                          `Steuerpaket_${viewTitle.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g, "_")}.zip`,
-                        )
-                      }
-                      title="Belege + Excel/DATEV-kompatible Steuer_Summenliste.csv als ZIP exportieren"
+                      onClick={handleSaveCurrentView}
+                      title="Aktuelle Filter als Smart Folder speichern"
                     >
-                      <FileSpreadsheet size={13} />
-                      <span>Steuer-CSV ({visibleIds.length})</span>
+                      <BookmarkPlus size={13} />
+                      <span>Ansicht speichern</span>
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() =>
-                        onExportVisibleZip(
-                          visibleIds,
-                          `${viewTitle.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g, "_")}_Export.zip`,
-                        )
-                      }
-                      title="Nur Originaldateien als ZIP-Archiv exportieren"
-                    >
-                      <Archive size={13} />
-                      <span>ZIP</span>
-                    </button>
-                  </>
+                    {visibleIds.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-xs"
+                          onClick={() =>
+                            onExportTaxBundle(
+                              visibleIds,
+                              `Steuerpaket_${viewTitle.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g, "_")}.zip`,
+                            )
+                          }
+                          title="Belege + Steuer_Summenliste.csv als ZIP exportieren"
+                        >
+                          <FileSpreadsheet size={13} />
+                          <span>Steuer-CSV ({visibleIds.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() =>
+                            onExportVisibleZip(
+                              visibleIds,
+                              `${viewTitle.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g, "_")}_Export.zip`,
+                            )
+                          }
+                          title="Originaldateien als ZIP exportieren"
+                        >
+                          <Archive size={13} />
+                          <span>ZIP</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
             )}
-
-            {/* Status Filter Pills */}
-            <div className="filter-pills">
-              {(["all", "inbox", "suggested", "filed"] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  className={`filter-pill ${statusFilter === status ? "active" : ""}`}
-                  onClick={() => onStatusFilterChange(status)}
-                >
-                  {status === "all" ? "Alle" : STATUS_LABELS[status]}
-                </button>
-              ))}
-              <span className="result-counter">
-                {rows.length} {rows.length === 1 ? "Dokument" : "Dokumente"}
-              </span>
-            </div>
           </>
         )}
 
-        {(isTrashView || isSmartView) && (
+        {isSmartView && visibleIds.length > 0 && (
           <div className="filter-pills">
-            {isSmartView && visibleIds.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                onClick={() =>
-                  onExportTaxBundle(
-                    visibleIds,
-                    `Steuerpaket_${viewTitle.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g, "_")}.zip`,
-                  )
-                }
-                title="Alle Dokumente dieser Ansicht + Steuer_Summenliste.csv als ZIP exportieren"
-              >
-                <FileSpreadsheet size={12} />
-                <span>Steuer-ZIP + CSV ({visibleIds.length})</span>
-              </button>
-            )}
-            <span className="result-counter">
-              {rows.length} {rows.length === 1 ? "Dokument" : "Dokumente"}
-            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() =>
+                onExportTaxBundle(
+                  visibleIds,
+                  `Steuerpaket_${viewTitle.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g, "_")}.zip`,
+                )
+              }
+            >
+              <FileSpreadsheet size={12} />
+              <span>Steuer-ZIP + CSV ({visibleIds.length})</span>
+            </button>
           </div>
         )}
       </div>
 
-      {/* Multi-Select Context Action Bar */}
-      {selectedDocumentIds.length >= 2 ? (
+      {/* Multi-Select Context Action Bar (only shown when 2+ docs are selected!) */}
+      {selectedDocumentIds.length >= 2 && (
         <div className="selection-toolbar">
           <div className="selection-toolbar-left">
             <strong className="selection-count-label">
@@ -737,7 +761,7 @@ export const DocumentList: React.FC<DocumentListProps> = ({
                   <Sparkles size={13} />
                   <span>
                     {isClassifying
-                      ? "Analysiere..."
+                      ? "Analysiere…"
                       : `Analysieren (${selectedDocumentIds.length})`}
                   </span>
                 </button>
@@ -757,59 +781,7 @@ export const DocumentList: React.FC<DocumentListProps> = ({
             )}
           </div>
         </div>
-      ) : !isTrashView ? (
-        /* Drag & Drop / Dialog Import Zone */
-        <div
-          className={`dropzone ${isExternalDragOver ? "drag-active" : ""}`}
-          onClick={onImportViaDialog}
-          onDragOver={(e) => {
-            if (e.dataTransfer.types.includes("Files")) {
-              e.preventDefault();
-            }
-          }}
-          onDrop={(e) => {
-            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-              e.preventDefault();
-              onImportViaBrowserFiles(e.dataTransfer.files);
-            }
-          }}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              onImportViaDialog();
-            }
-          }}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            hidden
-            accept={ALLOWED_EXTENSIONS.map((e) => `.${e}`).join(",")}
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                onImportViaBrowserFiles(e.target.files);
-                e.target.value = "";
-              }
-            }}
-          />
-          <Upload size={16} />
-          <div className="dropzone-copy">
-            <strong>
-              {isExternalDragOver
-                ? "Loslassen zum lokalen Importieren"
-                : activeFolder
-                  ? `Dateien hier ablegen -> ${activeFolder.name}`
-                  : "Dateien per Drag & Drop in den Posteingang ziehen oder klicken"}
-            </strong>
-            <span>
-              .pdf (inkl. macOS OCR), .docx, .odt, .eml (E-Mail + Anhänge), .txt, .md, .csv, .xlsx · Mehrfachauswahl per Rahmen, ⌘- oder ⇧-Klick
-            </span>
-          </div>
-        </div>
-      ) : null}
+      )}
 
       {/* Document Rows with Marquee Rubber-Band Selection */}
       <div
@@ -852,8 +824,18 @@ export const DocumentList: React.FC<DocumentListProps> = ({
                   ? "Versuche einen anderen Suchbegriff oder erweitere den Suchbereich auf den gesamten Tresor."
                   : isSmartView
                     ? "Aktuell erfüllt kein Dokument die Filterkriterien dieser gespeicherten Ansicht."
-                    : "Ziehe PDF-, Office- oder Textdateien in die Import-Zone oben oder klicke auf 'Importieren'."}
+                    : `Ziehe PDF-, Office-, EML- oder Textdateien einfach irgendwo in dieses Fenster oder klicke auf „Importieren“ (${MOD_KEY}K für Schnellaktionen).`}
             </p>
+            {!isTrashView && !isSearching && !isSmartView && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm empty-import-btn"
+                onClick={onImportViaDialog}
+              >
+                <Upload size={14} />
+                <span>Dateien auswählen & importieren</span>
+              </button>
+            )}
           </div>
         ) : (
           rows.map(({ doc, snippet, similarity, matchMode }) => {

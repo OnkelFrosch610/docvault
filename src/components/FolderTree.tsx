@@ -3,8 +3,11 @@ import {
   AlertCircle,
   Bot,
   CalendarClock,
+  Camera,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  Cpu,
   Edit3,
   FileSignature,
   Files,
@@ -16,17 +19,25 @@ import {
   FolderPlus,
   Inbox,
   Lock,
+  Mail,
+  Palette,
+  PanelTop,
   Plus,
   Receipt,
   Sparkles,
   Tag as TagIcon,
   Trash2,
   Unlock,
+  Upload,
+  Wrench,
   X,
   Zap,
 } from "lucide-react";
+import { IS_MAC, LOCK_SHORTCUT, SORTER_SHORTCUT } from "../api";
+import { getPaletteMeta, getStyleMeta, type DesignConfig } from "../theme";
 import type {
   ActiveView,
+  AiStatus,
   FolderTreeNode,
   SecurityStatus,
   SmartFolder,
@@ -40,10 +51,13 @@ interface FolderTreeProps {
   tags: Tag[];
   activeView: ActiveView;
   vaultInfo: VaultInfo | null;
+  aiStatus: AiStatus | null;
   securityStatus: SecurityStatus | null;
+  design: DesignConfig;
   onSelectView: (view: ActiveView) => void;
   onOpenSmartRules: () => void;
   onUnlockSecrets: () => void;
+  onLockVault: () => void;
   onToggleFolderSecret: (folder: FolderTreeNode) => void;
   onCreateFolder: (parentId: number | null) => void;
   onEditFolder: (folder: FolderTreeNode) => void;
@@ -54,6 +68,13 @@ interface FolderTreeProps {
   onDeleteTag: (tag: Tag) => void;
   onDropDocumentsOnFolder: (documentIds: number[], targetFolderId: number | null) => void;
   onSeedDemo: () => void;
+  onImportViaDialog: () => void;
+  onImportPhotosAsPdf: () => void;
+  onImportFromAppleMail: () => void;
+  onImportFromClipboard: () => void;
+  onToggleSorter: () => void;
+  onOpenSettings: () => void;
+  onOpenDesignStudio: () => void;
 }
 
 export const FolderTree: React.FC<FolderTreeProps> = ({
@@ -62,10 +83,13 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   tags,
   activeView,
   vaultInfo,
+  aiStatus,
   securityStatus,
+  design,
   onSelectView,
   onOpenSmartRules,
   onUnlockSecrets,
+  onLockVault,
   onToggleFolderSecret,
   onCreateFolder,
   onEditFolder,
@@ -76,11 +100,23 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   onDeleteTag,
   onDropDocumentsOnFolder,
   onSeedDemo,
+  onImportViaDialog,
+  onImportPhotosAsPdf,
+  onImportFromAppleMail,
+  onImportFromClipboard,
+  onToggleSorter,
+  onOpenSettings,
+  onOpenDesignStudio,
 }) => {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [dragTargetId, setDragTargetId] = useState<number | "inbox" | null>(null);
   const [addingTag, setAddingTag] = useState(false);
   const [newTagName, setNewTagName] = useState("");
+
+  // Collapsible Sidebar Accordion Groups (keeps the sidebar airy & uncluttered!)
+  const [foldersOpen, setFoldersOpen] = useState(true);
+  const [smartAndTagsOpen, setSmartAndTagsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(true);
 
   const isExpanded = (id: number) => expanded[id] ?? true;
 
@@ -121,11 +157,12 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
       return;
     }
 
-    if (!rawSingle) return;
-    e.preventDefault();
-    const docId = Number(rawSingle);
-    if (!Number.isNaN(docId)) {
-      onDropDocumentsOnFolder([docId], targetFolderId);
+    if (rawSingle) {
+      e.preventDefault();
+      const docId = Number(rawSingle);
+      if (!Number.isNaN(docId)) {
+        onDropDocumentsOnFolder([docId], targetFolderId);
+      }
     }
   };
 
@@ -150,6 +187,13 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   const contractsUrgent = vaultInfo?.contracts_urgent_count ?? 0;
   const activeRulesCount = vaultInfo?.active_rules_count ?? 0;
 
+  const paletteMeta = getPaletteMeta(design.palette);
+  const styleMeta = getStyleMeta(design.style);
+  const hasLockedSecrets =
+    Boolean(securityStatus) &&
+    (securityStatus?.secret_folders_count ?? 0) > 0 &&
+    !securityStatus?.secret_unlocked;
+
   const renderSmartIcon = (icon: string, color: string) => {
     const style = { color };
     if (icon === "alert") return <AlertCircle size={14} style={style} />;
@@ -173,7 +217,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
           className={`tree-item ${selected ? "active" : ""} ${
             isDropHighlight ? "drop-highlight" : ""
           }`}
-          style={{ paddingLeft: `${10 + node.depth * 16}px` }}
+          style={{ paddingLeft: `${10 + node.depth * 14}px` }}
           onClick={() => onSelectView({ kind: "folder", folderId: node.id })}
           onDragOver={(e) => handleDragOver(node.id, e)}
           onDragLeave={() => setDragTargetId((prev) => (prev === node.id ? null : prev))}
@@ -190,7 +234,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
             onClick={(e) => toggleExpand(node.id, e)}
             aria-label={open ? "Einklappen" : "Ausklappen"}
           >
-            {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </button>
 
           <span className="tree-icon">
@@ -220,7 +264,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
 
           {node.description && (
             <span className="tree-ai-dot" title={`KI-Stichwörter: ${node.description}`}>
-              <Sparkles size={11} />
+              <Sparkles size={10} />
             </span>
           )}
 
@@ -235,7 +279,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               title={
                 node.is_secret
                   ? "AES-256-GCM Schutz aufheben"
-                  : "Als verschlüsselten Secret-Ordner schützen (Touch ID + AES-256-GCM)"
+                  : "Als verschlüsselten Secret-Ordner schützen (AES-256-GCM)"
               }
               onClick={() => onToggleFolderSecret(node)}
             >
@@ -247,7 +291,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               title="Unterordner anlegen"
               onClick={() => onCreateFolder(node.id)}
             >
-              <FolderPlus size={13} />
+              <FolderPlus size={12} />
             </button>
             <button
               type="button"
@@ -255,7 +299,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               title="Umbenennen & Beschreibung bearbeiten"
               onClick={() => onEditFolder(node)}
             >
-              <Edit3 size={13} />
+              <Edit3 size={12} />
             </button>
             <button
               type="button"
@@ -263,7 +307,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               title="Ordner verschieben"
               onClick={() => onMoveFolder(node)}
             >
-              <FolderInput size={13} />
+              <FolderInput size={12} />
             </button>
             <button
               type="button"
@@ -271,7 +315,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
               title="Ordner löschen"
               onClick={() => onDeleteFolder(node)}
             >
-              <Trash2 size={13} />
+              <Trash2 size={12} />
             </button>
           </div>
         </div>
@@ -285,296 +329,431 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
     );
   };
 
+  const isFilterOrTagActive =
+    activeView.kind === "smart" ||
+    activeView.kind === "tag" ||
+    activeView.kind === "trash";
+
   return (
     <aside className="pane pane-left">
-      <div className="sidebar-section">
-        <div className="sidebar-section-title">Ansichten</div>
+      <div className="sidebar-scroll-area">
+        {/* 1. Primary Views */}
+        <div className="sidebar-group">
+          <div className="sidebar-group-label">Übersicht</div>
 
-        <button
-          type="button"
-          className={`nav-item ${activeView.kind === "inbox" ? "active" : ""} ${
-            dragTargetId === "inbox" ? "drop-highlight" : ""
-          }`}
-          onClick={() => onSelectView({ kind: "inbox" })}
-          onDragOver={(e) => handleDragOver("inbox", e)}
-          onDragLeave={() => setDragTargetId((prev) => (prev === "inbox" ? null : prev))}
-          onDrop={(e) => handleDrop(null, e)}
-        >
-          <Inbox size={16} />
-          <span className="nav-label">Posteingang & Prüfung</span>
-          <span
-            className={`counter-pill ${pendingReviewCount > 0 ? "accent" : ""}`}
-          >
-            {pendingReviewCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-item ${activeView.kind === "due" ? "active" : ""}`}
-          onClick={() => onSelectView({ kind: "due" })}
-        >
-          <CalendarClock size={16} />
-          <span className="nav-label">Anstehende Fristen</span>
-          <span className={`counter-pill ${dueCount > 0 ? "warning" : ""}`}>
-            {dueCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-item ${activeView.kind === "all" ? "active" : ""}`}
-          onClick={() => onSelectView({ kind: "all" })}
-        >
-          <Files size={16} />
-          <span className="nav-label">Alle Dokumente</span>
-          <span className="counter-pill">{vaultInfo?.total_documents ?? 0}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-item ${activeView.kind === "chat" ? "active" : ""}`}
-          onClick={() => onSelectView({ kind: "chat" })}
-          title="Fragen ans gesamte Dokumentenarchiv mit klickbaren Quellen (100 % lokal)"
-        >
-          <Bot size={16} />
-          <span className="nav-label">Archiv-Chat (KI)</span>
-          <span className="counter-pill accent">RAG</span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-item ${activeView.kind === "contracts" ? "active" : ""}`}
-          onClick={() => onSelectView({ kind: "contracts" })}
-          title="Verträge, monatliche Fixkosten & Kündigungsfristen im Überblick"
-        >
-          <FileSignature size={16} />
-          <span className="nav-label">Verträge & Kündigungen</span>
-          <span
-            className={`counter-pill ${contractsUrgent > 0 ? "warning" : ""}`}
-          >
-            {contractsCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="nav-item"
-          onClick={onOpenSmartRules}
-          title="Deterministische Wenn-Dann-Regeln verwalten (sortieren in Millisekunden ohne KI)"
-        >
-          <Zap size={16} />
-          <span className="nav-label">Smart Rules</span>
-          <span className="counter-pill">{activeRulesCount}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`nav-item ${activeView.kind === "trash" ? "active" : ""}`}
-          onClick={() => onSelectView({ kind: "trash" })}
-          title="Gelöschte Dokumente sicher wiederherstellen oder endgültig entfernen"
-        >
-          <Trash2 size={16} />
-          <span className="nav-label">Papierkorb</span>
-          <span className={`counter-pill ${trashCount > 0 ? "danger" : ""}`}>
-            {trashCount}
-          </span>
-        </button>
-      </div>
-
-      {smartFolders.length > 0 && (
-        <>
-          <div className="sidebar-divider" />
-          <div className="sidebar-section sidebar-smart-section">
-            <div className="sidebar-section-title">Gespeicherte Ansichten</div>
-            <div className="smart-folder-list">
-              {smartFolders.map((sf) => {
-                const active =
-                  activeView.kind === "smart" && activeView.smartFolderId === sf.id;
-                return (
-                  <div
-                    key={sf.id}
-                    className={`smart-folder-item ${active ? "active" : ""}`}
-                    onClick={() =>
-                      onSelectView({ kind: "smart", smartFolderId: sf.id })
-                    }
-                    title={`Gespeicherte Ansicht: ${sf.name}`}
-                  >
-                    <span className="smart-folder-icon">
-                      {renderSmartIcon(sf.icon, sf.color)}
-                    </span>
-                    <span className="nav-label">{sf.name}</span>
-                    <span
-                      className={`counter-pill ${
-                        sf.filter.action_required_only && sf.document_count > 0
-                          ? "warning"
-                          : ""
-                      }`}
-                    >
-                      {sf.document_count}
-                    </span>
-                    <button
-                      type="button"
-                      className="icon-btn-xs danger tag-del-btn"
-                      title={`Ansicht '${sf.name}' löschen`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSmartFolder(sf);
-                      }}
-                    >
-                      <X size={11} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </>
-      )}
-
-      <div className="sidebar-divider" />
-
-      <div className="sidebar-section sidebar-folders">
-        <div className="sidebar-section-header">
-          <span className="sidebar-section-title">Ordner</span>
           <button
             type="button"
-            className="btn-inline-add"
-            onClick={() => onCreateFolder(null)}
-            title="Neuen Hauptordner anlegen"
+            className={`nav-item ${activeView.kind === "inbox" ? "active" : ""} ${
+              dragTargetId === "inbox" ? "drop-highlight" : ""
+            }`}
+            onClick={() => onSelectView({ kind: "inbox" })}
+            onDragOver={(e) => handleDragOver("inbox", e)}
+            onDragLeave={() => setDragTargetId((prev) => (prev === "inbox" ? null : prev))}
+            onDrop={(e) => handleDrop(null, e)}
           >
-            <Plus size={14} />
-            <span>Neu</span>
+            <Inbox size={16} />
+            <span className="nav-label">Posteingang</span>
+            {pendingReviewCount > 0 && (
+              <span className="counter-pill accent">{pendingReviewCount}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.kind === "all" ? "active" : ""}`}
+            onClick={() => onSelectView({ kind: "all" })}
+          >
+            <Files size={16} />
+            <span className="nav-label">Alle Dokumente</span>
+            <span className="counter-pill">{vaultInfo?.total_documents ?? 0}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.kind === "due" ? "active" : ""}`}
+            onClick={() => onSelectView({ kind: "due" })}
+          >
+            <CalendarClock size={16} />
+            <span className="nav-label">Fristen</span>
+            {dueCount > 0 && <span className="counter-pill warning">{dueCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.kind === "contracts" ? "active" : ""}`}
+            onClick={() => onSelectView({ kind: "contracts" })}
+          >
+            <FileSignature size={16} />
+            <span className="nav-label">Verträge</span>
+            {contractsCount > 0 && (
+              <span className={`counter-pill ${contractsUrgent > 0 ? "warning" : ""}`}>
+                {contractsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.kind === "chat" ? "active" : ""}`}
+            onClick={() => onSelectView({ kind: "chat" })}
+          >
+            <Bot size={16} />
+            <span className="nav-label">Archiv-Chat</span>
+            <span className="counter-pill accent">KI</span>
           </button>
         </div>
 
-        <div className="folder-tree-scroll">
-          {securityStatus &&
-            securityStatus.secret_folders_count > 0 &&
-            !securityStatus.secret_unlocked && (
-              <button
-                type="button"
-                className="secret-unlock-banner"
-                onClick={onUnlockSecrets}
-              >
-                <Fingerprint size={14} />
-                <span>
-                  {securityStatus.encrypted_docs_count} geschützte Datei(en) per Touch ID entsperren
-                </span>
-              </button>
-            )}
+        {/* 2. Collapsible Folders */}
+        <div className="sidebar-group">
+          <div className="sidebar-accordion-row">
+            <button
+              type="button"
+              className="sidebar-accordion-btn"
+              onClick={() => setFoldersOpen((v) => !v)}
+            >
+              {foldersOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <span>Ordner</span>
+            </button>
+            <button
+              type="button"
+              className="btn-inline-add"
+              onClick={() =>
+                onCreateFolder(
+                  activeView.kind === "folder" ? activeView.folderId : null,
+                )
+              }
+              title={
+                activeView.kind === "folder"
+                  ? "Neuen Unterordner anlegen"
+                  : "Neuen Hauptordner anlegen"
+              }
+            >
+              <Plus size={13} />
+              <span>Neu</span>
+            </button>
+          </div>
 
-          {tree.length === 0 ? (
-            <div className="empty-tree-box">
-              <p>Noch keine Ordner angelegt.</p>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onCreateFolder(null)}
-              >
-                <FolderPlus size={14} />
-                Ersten Ordner anlegen
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={onSeedDemo}
-              >
-                <Sparkles size={14} />
-                Demo-Ordner & Beispieldaten
-              </button>
+          {foldersOpen && (
+            <div className="sidebar-accordion-body">
+              {hasLockedSecrets && (
+                <button
+                  type="button"
+                  className="secret-unlock-banner"
+                  onClick={onUnlockSecrets}
+                >
+                  <Fingerprint size={14} />
+                  <span>
+                    {securityStatus?.encrypted_docs_count} geschützte Datei(en) entsperren
+                  </span>
+                </button>
+              )}
+
+              {tree.length === 0 ? (
+                <div className="empty-tree-box">
+                  <p>Noch keine Ordner angelegt.</p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-xs"
+                    onClick={() => onCreateFolder(null)}
+                  >
+                    <FolderPlus size={13} />
+                    <span>Ersten Ordner anlegen</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs"
+                    onClick={onSeedDemo}
+                  >
+                    <Sparkles size={13} />
+                    <span>Demo-Daten laden</span>
+                  </button>
+                </div>
+              ) : (
+                tree.map((node) => renderNode(node))
+              )}
             </div>
-          ) : (
-            tree.map((node) => renderNode(node))
           )}
+        </div>
 
-          {/* Compact Tags Section */}
-          <div className="sidebar-tags-block">
-            <div className="sidebar-section-header">
-              <span className="sidebar-section-title">Tags</span>
+        {/* 3. Collapsible Smart Folders, Tags & Trash */}
+        <div className="sidebar-group">
+          <div className="sidebar-accordion-row">
+            <button
+              type="button"
+              className="sidebar-accordion-btn"
+              onClick={() => setSmartAndTagsOpen((v) => !v)}
+            >
+              {smartAndTagsOpen || isFilterOrTagActive ? (
+                <ChevronDown size={13} />
+              ) : (
+                <ChevronRight size={13} />
+              )}
+              <span>Ansichten, Tags & Papierkorb</span>
+            </button>
+            {(smartAndTagsOpen || isFilterOrTagActive) && (
               <button
                 type="button"
                 className="btn-inline-add"
                 onClick={() => setAddingTag((v) => !v)}
-                title="Neuen Tag anlegen (z. B. Steuer 2026)"
+                title="Neuen Tag anlegen"
               >
                 <Plus size={13} />
-                <span>Neu</span>
+                <span>Tag</span>
               </button>
-            </div>
-
-            {addingTag && (
-              <form className="inline-tag-form" onSubmit={handleCreateTagSubmit}>
-                <input
-                  type="text"
-                  className="text-input tag-input-sm"
-                  value={newTagName}
-                  onChange={(e) => setNewTagName(e.target.value)}
-                  placeholder="z. B. Steuer 2026"
-                  autoFocus
-                />
-                <button type="submit" className="btn btn-primary btn-xs">
-                  OK
-                </button>
-              </form>
-            )}
-
-            {tags.length === 0 ? (
-              <div className="empty-tags-hint">
-                Noch keine Tags (z. B. „Steuer 2026“, „Garantie“).
-              </div>
-            ) : (
-              <div className="sidebar-tag-list">
-                {tags.map((tag) => {
-                  const active =
-                    activeView.kind === "tag" && activeView.tagId === tag.id;
-                  return (
-                    <div
-                      key={tag.id}
-                      className={`sidebar-tag-item ${active ? "active" : ""}`}
-                      onClick={() => onSelectView({ kind: "tag", tagId: tag.id })}
-                    >
-                      <span
-                        className="tag-color-dot"
-                        style={{ backgroundColor: tag.color }}
-                      />
-                      <TagIcon size={12} className="muted-icon" />
-                      <span className="sidebar-tag-name">{tag.name}</span>
-                      <span className="tree-count">{tag.document_count}</span>
-                      <button
-                        type="button"
-                        className="icon-btn-xs danger tag-del-btn"
-                        title={`Tag '${tag.name}' löschen`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteTag(tag);
-                        }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
             )}
           </div>
+
+          {(smartAndTagsOpen || isFilterOrTagActive) && (
+            <div className="sidebar-accordion-body">
+              {smartFolders.length > 0 && (
+                <div className="smart-folder-list">
+                  {smartFolders.map((sf) => {
+                    const active =
+                      activeView.kind === "smart" && activeView.smartFolderId === sf.id;
+                    return (
+                      <div
+                        key={sf.id}
+                        className={`smart-folder-item ${active ? "active" : ""}`}
+                        onClick={() =>
+                          onSelectView({ kind: "smart", smartFolderId: sf.id })
+                        }
+                      >
+                        <span className="smart-folder-icon">
+                          {renderSmartIcon(sf.icon, sf.color)}
+                        </span>
+                        <span className="nav-label">{sf.name}</span>
+                        <span
+                          className={`counter-pill ${
+                            sf.filter.action_required_only && sf.document_count > 0
+                              ? "warning"
+                              : ""
+                          }`}
+                        >
+                          {sf.document_count}
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-btn-xs danger tag-del-btn"
+                          title={`Ansicht '${sf.name}' löschen`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteSmartFolder(sf);
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {addingTag && (
+                <form className="inline-tag-form" onSubmit={handleCreateTagSubmit}>
+                  <input
+                    type="text"
+                    className="text-input tag-input-sm"
+                    value={newTagName}
+                    onChange={(e) => setNewTagName(e.target.value)}
+                    placeholder="z. B. Steuer 2026"
+                    autoFocus
+                  />
+                  <button type="submit" className="btn btn-primary btn-xs">
+                    OK
+                  </button>
+                </form>
+              )}
+
+              {tags.length > 0 && (
+                <div className="sidebar-tag-list">
+                  {tags.map((tag) => {
+                    const active =
+                      activeView.kind === "tag" && activeView.tagId === tag.id;
+                    return (
+                      <div
+                        key={tag.id}
+                        className={`sidebar-tag-item ${active ? "active" : ""}`}
+                        onClick={() => onSelectView({ kind: "tag", tagId: tag.id })}
+                      >
+                        <span
+                          className="tag-color-dot"
+                          style={{ backgroundColor: tag.color }}
+                        />
+                        <span className="sidebar-tag-name">{tag.name}</span>
+                        <span className="tree-count">{tag.document_count}</span>
+                        <button
+                          type="button"
+                          className="icon-btn-xs danger tag-del-btn"
+                          title={`Tag '${tag.name}' löschen`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteTag(tag);
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className={`nav-item nav-item-subtle ${
+                  activeView.kind === "trash" ? "active" : ""
+                }`}
+                onClick={() => onSelectView({ kind: "trash" })}
+              >
+                <Trash2 size={15} />
+                <span className="nav-label">Papierkorb</span>
+                {trashCount > 0 && (
+                  <span className="counter-pill danger">{trashCount}</span>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 4. Werkzeuge & Aktionen (Moved cleanly out of main UI into Left Sidebar!) */}
+        <div className="sidebar-group">
+          <div className="sidebar-accordion-row">
+            <button
+              type="button"
+              className="sidebar-accordion-btn"
+              onClick={() => setToolsOpen((v) => !v)}
+            >
+              {toolsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <Wrench size={11} />
+              <span>Werkzeuge & Import</span>
+            </button>
+          </div>
+
+          {toolsOpen && (
+            <div className="sidebar-accordion-body">
+              <button
+                type="button"
+                className="nav-item nav-item-tool"
+                onClick={onImportViaDialog}
+              >
+                <Upload size={15} />
+                <span className="nav-label">Dateien importieren</span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-item nav-item-tool"
+                onClick={onImportPhotosAsPdf}
+              >
+                <Camera size={15} />
+                <span className="nav-label">Beleg-Foto als PDF</span>
+              </button>
+
+              {IS_MAC && (
+                <button
+                  type="button"
+                  className="nav-item nav-item-tool"
+                  onClick={onImportFromAppleMail}
+                >
+                  <Mail size={15} />
+                  <span className="nav-label">Apple Mail importieren</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="nav-item nav-item-tool"
+                onClick={onImportFromClipboard}
+              >
+                <ClipboardPaste size={15} />
+                <span className="nav-label">Zwischenablage einwerfen</span>
+              </button>
+
+              <button
+                type="button"
+                className="nav-item nav-item-tool"
+                onClick={onOpenSmartRules}
+              >
+                <Zap size={15} />
+                <span className="nav-label">Smart Rules</span>
+                {activeRulesCount > 0 && (
+                  <span className="counter-pill">{activeRulesCount}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="nav-item nav-item-tool"
+                onClick={onToggleSorter}
+                title={`Schwebende Schnell-Ablage öffnen (${SORTER_SHORTCUT})`}
+              >
+                <PanelTop size={15} />
+                <span className="nav-label">Sorter-Dropzone</span>
+                <kbd className="sidebar-kbd">{SORTER_SHORTCUT}</kbd>
+              </button>
+
+              <button
+                type="button"
+                className="nav-item nav-item-tool"
+                onClick={hasLockedSecrets ? onUnlockSecrets : onLockVault}
+                title={
+                  hasLockedSecrets
+                    ? "Verschlüsselte Secret-Ordner entsperren"
+                    : `Tresor sperren (${LOCK_SHORTCUT})`
+                }
+              >
+                {hasLockedSecrets ? <Unlock size={15} /> : <Lock size={15} />}
+                <span className="nav-label">
+                  {hasLockedSecrets ? "Secrets entsperren" : "Tresor sperren"}
+                </span>
+                {!hasLockedSecrets && <kbd className="sidebar-kbd">{LOCK_SHORTCUT}</kbd>}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="sidebar-footer">
+      {/* Grounded Sidebar Footer: Design Studio & Local AI Settings */}
+      <div className="sidebar-footer sidebar-footer-dock">
         <button
           type="button"
-          className="btn btn-primary btn-full"
-          onClick={() =>
-            onCreateFolder(
-              activeView.kind === "folder" ? activeView.folderId : null,
-            )
-          }
+          className="sidebar-dock-btn"
+          onClick={onOpenDesignStudio}
+          title="Farben, Themen & Styling-Varianten live anpassen"
         >
-          <Plus size={15} />
-          <span>
-            {activeView.kind === "folder" ? "Neuer Unterordner" : "Neuer Ordner"}
-          </span>
+          <span
+            className="dock-color-swatch"
+            style={{ background: paletteMeta.preview[3] }}
+          />
+          <div className="dock-btn-copy">
+            <strong>Design & Styling</strong>
+            <span>
+              {paletteMeta.name} · {styleMeta.name}
+            </span>
+          </div>
+          <Palette size={14} className="muted-icon" />
+        </button>
+
+        <button
+          type="button"
+          className="sidebar-dock-btn"
+          onClick={onOpenSettings}
+          title={aiStatus?.message ?? "Lokale KI, Tresor, Backup & Sicherheit"}
+        >
+          <span
+            className={`status-dot ${
+              aiStatus?.active_mode === "ollama" ? "online" : "fallback"
+            }`}
+          />
+          <div className="dock-btn-copy">
+            <strong>KI & Einstellungen</strong>
+            <span>
+              {aiStatus?.active_mode === "ollama"
+                ? `Ollama · ${aiStatus.configured_model}`
+                : "Regel-Fallback (lokal)"}
+            </span>
+          </div>
+          <Cpu size={14} className="muted-icon" />
         </button>
       </div>
     </aside>

@@ -36,7 +36,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { api, formatAsn, formatBytes, formatEuro } from "../api";
+import { api, FILE_MANAGER_LABEL, formatAsn, formatBytes, formatEuro } from "../api";
 import type {
   DocumentDetail,
   DocumentQaResponse,
@@ -55,6 +55,7 @@ interface DocumentInspectorProps {
   confidenceThreshold: number;
   isBusy: boolean;
   hideTextPreview?: boolean;
+  onClose?: () => void;
   onOpenDocument?: (documentId: number, fileName: string) => void;
   onRenameDocument: (documentId: number, newName: string) => Promise<void>;
   onPrintDocument: (documentId: number, fileName: string) => void;
@@ -149,6 +150,7 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
   confidenceThreshold,
   isBusy,
   hideTextPreview = false,
+  onClose,
   onOpenDocument,
   onRenameDocument,
   onPrintDocument,
@@ -232,6 +234,7 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
 
   const [visionLoading, setVisionLoading] = useState(false);
   const [similarDocs, setSimilarDocs] = useState<SimilarDocumentHit[]>([]);
+  const [inspectorTab, setInspectorTab] = useState<"overview" | "finance" | "details">("overview");
 
   // Local Document Q&A & Summary (powered by Gemma 3 4B / Ollama)
   const [qaQuestion, setQaQuestion] = useState("");
@@ -520,9 +523,22 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
                   <Edit3 size={13} />
                 </button>
               </div>
-              <span className={`status-badge status-${document.status}`}>
-                {STATUS_LABELS[document.status]}
-              </span>
+              <div className="inspector-title-right">
+                <span className={`status-badge status-${document.status}`}>
+                  {STATUS_LABELS[document.status]}
+                </span>
+                {onClose && (
+                  <button
+                    type="button"
+                    className="icon-btn-xs"
+                    onClick={onClose}
+                    title="Seitenansicht schließen (Esc)"
+                    aria-label="Details schließen"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -598,15 +614,55 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
                 className="btn btn-secondary btn-xs quick-action-btn"
                 disabled={isBusy}
                 onClick={() => onRevealInFinder(document.id)}
-                title="Echte Datei im macOS Finder anzeigen"
+                title={`Echte Datei im ${FILE_MANAGER_LABEL} anzeigen`}
               >
                 <FolderOpen size={13} />
-                <span>Finder</span>
+                <span>{FILE_MANAGER_LABEL === "Finder" ? "Finder" : "Ordner"}</span>
               </button>
             </div>
           )}
+
+          {/* Clean 3-Tab Segmented Switcher — eliminates vertical clutter! */}
+          <div className="inspector-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === "overview"}
+              className={`inspector-tab-btn ${inspectorTab === "overview" ? "active" : ""}`}
+              onClick={() => setInspectorTab("overview")}
+            >
+              <span>Übersicht & KI</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === "finance"}
+              className={`inspector-tab-btn ${inspectorTab === "finance" ? "active" : ""}`}
+              onClick={() => setInspectorTab("finance")}
+            >
+              <span>Finanzen</span>
+              {(document.invoice_amount !== null ||
+                document.invoice_iban !== null ||
+                document.is_contract) && <span className="inspector-tab-dot" />}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === "details"}
+              className={`inspector-tab-btn ${inspectorTab === "details" ? "active" : ""}`}
+              onClick={() => setInspectorTab("details")}
+            >
+              <span>Details</span>
+              {(document.notes.length > 0 ||
+                document.linked_documents.length > 0 ||
+                document.tags.length > 0) && <span className="inspector-tab-dot" />}
+            </button>
+          </div>
         </div>
 
+        {/* TAB 1: Übersicht & KI */}
+        {inspectorTab === "overview" && (
+          <>
         {/* 3-Sentence AI Summary & Action Badge Card */}
         {(document.summary || document.action_item) && (
           <div className="summary-action-card">
@@ -866,6 +922,43 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
           )}
         </div>
 
+        {/* Quick Folder Move directly inside Übersicht */}
+        <div className="inspector-section">
+          <div className="section-heading">Ordner-Ablage</div>
+          <div className="inline-control">
+            <select
+              className="select-input"
+              value={moveTargetId}
+              onChange={(e) => setMoveTargetId(e.target.value)}
+            >
+              <option value="inbox">Posteingang (_inbox)</option>
+              {flatFolders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.relativePath}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={isBusy || !moveDirty}
+              onClick={() =>
+                onMoveDocument(
+                  document.id,
+                  moveTargetId === "inbox" ? null : Number(moveTargetId),
+                )
+              }
+            >
+              Verschieben
+            </button>
+          </div>
+        </div>
+          </>
+        )}
+
+        {/* TAB 2: Finanzen & Vertrag */}
+        {inspectorTab === "finance" && (
+          <>
         {/* Paket 2: Rechnung, IBAN (MOD-97) & GiroCode (EPC-QR) Card */}
         {!document.deleted_at && (
           <div className="inspector-section finance-card">
@@ -1288,37 +1381,24 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
         )}
 
         {/* Paket 2: Semantisch ähnliche Dokumente / Mögliche Folgeversionen */}
-        {similarDocs.length > 0 && !document.deleted_at && (
+        {!document.deleted_at && (
           <div className="inspector-section">
-            <div className="section-heading-row">
-              <span className="section-heading qa-heading">
-                <Layers size={12} />
-                <span>Ähnliche Dokumente / Folgeversionen</span>
-              </span>
-            </div>
-            <div className="linked-docs-list">
-              {similarDocs.map((hit) => (
-                <button
-                  key={hit.document.id}
-                  type="button"
-                  className="similar-doc-row"
-                  onClick={() =>
-                    onOpenDocument?.(hit.document.id, hit.document.file_name)
-                  }
-                  title={`${hit.relation_hint} (${Math.round(hit.similarity * 100)} % Ähnlichkeit)`}
-                >
-                  <FileText size={12} className="muted-icon" />
-                  <span className="linked-doc-name">{hit.document.file_name}</span>
-                  <span className="sim-pill">
-                    {Math.round(hit.similarity * 100)} %
-                  </span>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm btn-full"
+              onClick={() => onCreateRuleFromDoc(document)}
+              title="Aus Absender & Ordner dieses Dokuments eine automatische Smart Rule erstellen"
+            >
+              <Zap size={13} />
+              <span>Automatische Smart Rule aus diesem Beleg erstellen</span>
+            </button>
           </div>
         )}
+          </>
+        )}
 
-        {/* Local Document Q&A & 1-Click Summary Card (Gemma 3 4B / Ollama) */}
+        {/* TAB 1 (continued): Local Document Q&A */}
+        {inspectorTab === "overview" && (
         <div className="inspector-section qa-card">
           <div className="section-heading-row">
             <span className="section-heading qa-heading">
@@ -1425,41 +1505,44 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
             </div>
           )}
         </div>
+        )}
 
-        {/* Manual Folder Move & Metadata */}
-        <div className="inspector-section">
-          <div className="section-heading">Ablage & Metadaten</div>
-
-          <label className="field-label">
-            <span>Ordner (Datei wird sicher auf Platte + in DB verschoben)</span>
-            <div className="inline-control">
-              <select
-                className="select-input"
-                value={moveTargetId}
-                onChange={(e) => setMoveTargetId(e.target.value)}
-              >
-                <option value="inbox">Posteingang (_inbox)</option>
-                {flatFolders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.relativePath}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={isBusy || !moveDirty}
-                onClick={() =>
-                  onMoveDocument(
-                    document.id,
-                    moveTargetId === "inbox" ? null : Number(moveTargetId),
-                  )
-                }
-              >
-                Verschieben
-              </button>
+        {/* TAB 3: Details, Metadaten, Tags, Notizen, Links & Textvorschau */}
+        {inspectorTab === "details" && (
+          <>
+        {similarDocs.length > 0 && !document.deleted_at && (
+          <div className="inspector-section">
+            <div className="section-heading-row">
+              <span className="section-heading qa-heading">
+                <Layers size={12} />
+                <span>Ähnliche Dokumente / Folgeversionen</span>
+              </span>
             </div>
-          </label>
+            <div className="linked-docs-list">
+              {similarDocs.map((hit) => (
+                <button
+                  key={hit.document.id}
+                  type="button"
+                  className="similar-doc-row"
+                  onClick={() =>
+                    onOpenDocument?.(hit.document.id, hit.document.file_name)
+                  }
+                  title={`${hit.relation_hint} (${Math.round(hit.similarity * 100)} % Ähnlichkeit)`}
+                >
+                  <FileText size={12} className="muted-icon" />
+                  <span className="linked-doc-name">{hit.document.file_name}</span>
+                  <span className="sim-pill">
+                    {Math.round(hit.similarity * 100)} %
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Manual Metadata & Deadlines */}
+        <div className="inspector-section">
+          <div className="section-heading">Metadaten, Frist & Tags</div>
 
           <div className="meta-grid">
             <label className="field-label">
@@ -1967,6 +2050,8 @@ export const DocumentInspector: React.FC<DocumentInspectorProps> = ({
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
     </aside>
   );

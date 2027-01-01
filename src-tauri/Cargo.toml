@@ -1,6 +1,6 @@
 [package]
 name = "docvault"
-version = "1.0.0"
+version = "1.1.0"
 description = "Rein lokale Desktop-App fuer intelligente Dokumentenverwaltung (macOS, Windows & Linux)"
 authors = ["DocVault"]
 edition = "2021"

@@ -3,17 +3,13 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   Command,
-  Cpu,
   FileText,
   FolderLock,
   LayoutGrid,
-  Lock,
-  Moon,
-  PanelTop,
-  ShieldCheck,
+  Palette,
+  PanelLeft,
+  PanelLeftClose,
   Sparkles,
-  Sun,
-  Unlock,
   X,
 } from "lucide-react";
 import {
@@ -23,12 +19,14 @@ import {
   formatAsn,
   formatBytes,
   formatEuro,
+  MOD_KEY,
 } from "./api";
 import { AiSettingsModal } from "./components/AiSettingsModal";
 import { ArchiveChatView } from "./components/ArchiveChatView";
 import { BatchInspector } from "./components/BatchInspector";
 import { CommandPalette } from "./components/CommandPalette";
 import { ContractsView } from "./components/ContractsView";
+import { DesignStudioModal } from "./components/DesignStudioModal";
 import { DocumentInspector } from "./components/DocumentInspector";
 import { DocumentList } from "./components/DocumentList";
 import { DocumentViewerTab } from "./components/DocumentViewerTab";
@@ -36,6 +34,14 @@ import { FolderModal, type FolderModalMode } from "./components/FolderModal";
 import { FolderTree } from "./components/FolderTree";
 import { SmartRulesModal } from "./components/SmartRulesModal";
 import { VaultLockOverlay } from "./components/VaultLockOverlay";
+import {
+  applyDesignConfig,
+  getPaletteMeta,
+  getStyleMeta,
+  loadDesignConfig,
+  saveDesignConfig,
+  type DesignConfig,
+} from "./theme";
 import type {
   ActiveView,
   AiStatus,
@@ -72,13 +78,19 @@ interface ToastMessage {
 }
 
 export function App() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("docvault-theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  });
+  const [design, setDesign] = useState<DesignConfig>(() => loadDesignConfig());
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [showDesignStudio, setShowDesignStudio] = useState(false);
+
+  const activePaletteMeta = useMemo(
+    () => getPaletteMeta(design.palette),
+    [design.palette],
+  );
+  const activeStyleMeta = useMemo(
+    () => getStyleMeta(design.style),
+    [design.style],
+  );
+  const theme = activePaletteMeta.mode;
 
   const [vaultInfo, setVaultInfo] = useState<VaultInfo | null>(null);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
@@ -144,9 +156,19 @@ export function App() {
   );
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("docvault-theme", theme);
-  }, [theme]);
+    applyDesignConfig(design);
+    saveDesignConfig(design);
+  }, [design]);
+
+  const toggleLightDarkMode = useCallback(() => {
+    setDesign((prev) => ({
+      ...prev,
+      palette:
+        getPaletteMeta(prev.palette).mode === "dark"
+          ? "studio-editorial"
+          : "obsidian-ember",
+    }));
+  }, []);
 
   const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
   const flatFolders = useMemo(() => flattenFolderTree(folderTree), [folderTree]);
@@ -1923,6 +1945,12 @@ export function App() {
   // Global Cmd+K (Command Palette), Cmd+Shift+L (Lock Vault) & Cmd+Z (Undo Trash Soft-Delete)
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "l") {
         e.preventDefault();
         handleLockVault();
@@ -1989,26 +2017,34 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {/* Compact Desktop Header with Minimalist Focus Tabs */}
+      {/* Minimalist, Uncluttered Topbar */}
       <header className="topbar">
         <div className="topbar-left">
+          {activeTab === "vault" && (
+            <button
+              type="button"
+              className="icon-btn sidebar-toggle-btn"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={
+                sidebarOpen
+                  ? `Seitenleistenmenü ausblenden (${MOD_KEY}\\)`
+                  : `Seitenleistenmenü einblenden (${MOD_KEY}\\)`
+              }
+              aria-label="Seitenleistenmenü umschalten"
+            >
+              {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeft size={17} />}
+            </button>
+          )}
+
           <div
             className="brand brand-clickable"
             onClick={() => setActiveTab("vault")}
             title="Zur Tresor-Übersicht wechseln"
           >
             <span className="brand-mark">
-              <FolderLock size={17} />
+              <FolderLock size={16} />
             </span>
-            <div>
-              <span className="brand-name">DocVault</span>
-              {openTabs.length === 0 && (
-                <span className="brand-pill">
-                  <ShieldCheck size={11} />
-                  100 % Lokal
-                </span>
-              )}
-            </div>
+            <span className="brand-name">DocVault</span>
           </div>
 
           {openTabs.length > 0 && (
@@ -2077,7 +2113,7 @@ export function App() {
               onClick={handleSeedDemo}
             >
               <Sparkles size={14} />
-              <span>Demo-Daten anlegen</span>
+              <span>Demo-Daten</span>
             </button>
           )}
 
@@ -2085,140 +2121,99 @@ export function App() {
             type="button"
             className="cmd-k-trigger"
             onClick={() => setShowCommandPalette(true)}
-            title="Schnellsuche & Befehle öffnen (⌘K)"
+            title={`Schnellsuche & Befehle öffnen (${MOD_KEY}K)`}
           >
             <Command size={13} />
             <span>Suchen & Befehle</span>
-            <kbd>⌘K</kbd>
+            <kbd>{MOD_KEY}K</kbd>
           </button>
 
           <button
             type="button"
-            className={`ai-status-pill ${
-              aiStatus?.active_mode === "ollama" ? "online" : "fallback"
-            }`}
-            onClick={() => setShowAiModal(true)}
-            title={aiStatus?.message ?? "Lokale KI-Einstellungen öffnen"}
+            className={`design-trigger-pill ${showDesignStudio ? "active" : ""}`}
+            onClick={() => setShowDesignStudio((v) => !v)}
+            title="Design-Studio öffnen — Farb-Welten & Styling-Varianten live umschalten"
           >
-            <Cpu size={13} />
             <span
-              className={`status-dot ${
-                aiStatus?.active_mode === "ollama" ? "online" : "fallback"
-              }`}
+              className="design-trigger-dot"
+              style={{ background: activePaletteMeta.preview[3] }}
             />
-            <span>
-              {aiStatus?.active_mode === "ollama"
-                ? `Ollama · ${aiStatus.configured_model}`
-                : "Regel-Fallback (Ollama offline)"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={handleToggleSorter}
-            title="Menüleisten-Sorter Dropzone ein-/ausblenden (⌥⇧D)"
-            aria-label="Sorter-Dropzone öffnen"
-          >
-            <PanelTop size={16} />
-          </button>
-
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => {
-              if (
-                securityStatus &&
-                securityStatus.secret_folders_count > 0 &&
-                !securityStatus.secret_unlocked
-              ) {
-                handleUnlockSecrets();
-              } else {
-                handleLockVault();
-              }
-            }}
-            title={
-              securityStatus &&
-              securityStatus.secret_folders_count > 0 &&
-              !securityStatus.secret_unlocked
-                ? "Verschlüsselte Secret-Ordner per Touch ID entsperren"
-                : "Tresor sofort sperren (⌘⇧L)"
-            }
-            aria-label="Tresor sperren oder entsperren"
-          >
-            {securityStatus &&
-            securityStatus.secret_folders_count > 0 &&
-            !securityStatus.secret_unlocked ? (
-              <Unlock size={16} />
-            ) : (
-              <Lock size={16} />
-            )}
-          </button>
-
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-            title={theme === "dark" ? "Helles Design" : "Dunkles Design"}
-            aria-label="Design umschalten"
-          >
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            <Palette size={14} />
+            <span>{activeStyleMeta.name}</span>
           </button>
         </div>
       </header>
 
-      {/* Main Workspace: Either Vault (3-Col / Chat / Contracts) OR Focused Document Tab */}
+      {/* Spacious Workspace: Contextual Right Inspector only opens when document(s) are selected! */}
       {activeTab === "vault" ? (
         <main
           className={`workspace-grid ${
-            activeView.kind === "chat" ? "workspace-chat-mode" : ""
+            !sidebarOpen ? "sidebar-collapsed" : ""
+          } ${
+            activeView.kind === "chat"
+              ? "workspace-chat-mode"
+              : selectedDocuments.length >= 2 || selectedDocDetail !== null
+                ? "inspector-open"
+                : "inspector-closed"
           }`}
         >
-          <FolderTree
-            tree={folderTree}
-            smartFolders={smartFolders}
-            tags={tags}
-            activeView={activeView}
-            vaultInfo={vaultInfo}
-            securityStatus={securityStatus}
-            onSelectView={(v) => {
-              if (
-                v.kind === "folder" &&
-                securityStatus &&
-                !securityStatus.secret_unlocked
-              ) {
-                const target = flatFolders.find((f) => f.id === v.folderId);
-                if (target?.is_secret) {
-                  handleUnlockSecrets().then(() => {
-                    setActiveView(v);
-                    setStatusFilter("all");
-                    setSelectedDocIds([]);
-                    setLastClickedDocId(null);
-                  });
-                  return;
+          {sidebarOpen && (
+            <FolderTree
+              tree={folderTree}
+              smartFolders={smartFolders}
+              tags={tags}
+              activeView={activeView}
+              vaultInfo={vaultInfo}
+              aiStatus={aiStatus}
+              securityStatus={securityStatus}
+              design={design}
+              onSelectView={(v) => {
+                if (
+                  v.kind === "folder" &&
+                  securityStatus &&
+                  !securityStatus.secret_unlocked
+                ) {
+                  const target = flatFolders.find((f) => f.id === v.folderId);
+                  if (target?.is_secret) {
+                    handleUnlockSecrets().then(() => {
+                      setActiveView(v);
+                      setStatusFilter("all");
+                      setSelectedDocIds([]);
+                      setLastClickedDocId(null);
+                    });
+                    return;
+                  }
                 }
-              }
-              setActiveView(v);
-              setStatusFilter("all");
-              setSelectedDocIds([]);
-              setLastClickedDocId(null);
-            }}
-            onOpenSmartRules={() => {
-              setRulePrefill(null);
-              setShowSmartRulesModal(true);
-            }}
-            onUnlockSecrets={handleUnlockSecrets}
-            onToggleFolderSecret={handleToggleFolderSecret}
-            onCreateFolder={(parentId) => setFolderModal({ kind: "create", parentId })}
-            onEditFolder={(folder) => setFolderModal({ kind: "edit", folder })}
-            onMoveFolder={(folder) => setFolderModal({ kind: "move", folder })}
-            onDeleteFolder={handleDeleteFolder}
-            onDeleteSmartFolder={handleDeleteSmartFolder}
-            onCreateTag={handleCreateTag}
-            onDeleteTag={handleDeleteTag}
-            onDropDocumentsOnFolder={handleMoveDocumentsBatch}
-            onSeedDemo={handleSeedDemo}
-          />
+                setActiveView(v);
+                setStatusFilter("all");
+                setSelectedDocIds([]);
+                setLastClickedDocId(null);
+              }}
+              onOpenSmartRules={() => {
+                setRulePrefill(null);
+                setShowSmartRulesModal(true);
+              }}
+              onUnlockSecrets={handleUnlockSecrets}
+              onLockVault={handleLockVault}
+              onToggleFolderSecret={handleToggleFolderSecret}
+              onCreateFolder={(parentId) => setFolderModal({ kind: "create", parentId })}
+              onEditFolder={(folder) => setFolderModal({ kind: "edit", folder })}
+              onMoveFolder={(folder) => setFolderModal({ kind: "move", folder })}
+              onDeleteFolder={handleDeleteFolder}
+              onDeleteSmartFolder={handleDeleteSmartFolder}
+              onCreateTag={handleCreateTag}
+              onDeleteTag={handleDeleteTag}
+              onDropDocumentsOnFolder={handleMoveDocumentsBatch}
+              onSeedDemo={handleSeedDemo}
+              onImportViaDialog={handleImportViaDialog}
+              onImportPhotosAsPdf={handleImportPhotosAsPdf}
+              onImportFromAppleMail={handleImportFromAppleMail}
+              onImportFromClipboard={handleImportFromClipboard}
+              onToggleSorter={handleToggleSorter}
+              onOpenSettings={() => setShowAiModal(true)}
+              onOpenDesignStudio={() => setShowDesignStudio(true)}
+            />
+          )}
 
           {activeView.kind === "chat" ? (
             <ArchiveChatView
@@ -2281,8 +2276,6 @@ export function App() {
               onSetSelectedDocumentIds={setSelectedDocIds}
               onOpenDocument={handleOpenDocumentTab}
               onImportViaDialog={handleImportViaDialog}
-              onImportPhotosAsPdf={handleImportPhotosAsPdf}
-              onImportFromAppleMail={handleImportFromAppleMail}
               onImportViaBrowserFiles={handleImportBrowserFiles}
               onClassifyInbox={handleClassifyInbox}
               onClassifySelected={handleClassifySelected}
@@ -2317,13 +2310,18 @@ export function App() {
                 onShareDocuments={handleShareDocuments}
                 onDeleteBatch={handleDeleteBatch}
               />
-            ) : (
+            ) : selectedDocDetail !== null ? (
               <DocumentInspector
                 document={selectedDocDetail}
                 flatFolders={flatFolders}
                 allTags={tags}
                 confidenceThreshold={aiStatus?.confidence_threshold ?? 0.65}
                 isBusy={isInspectorBusy}
+                onClose={() => {
+                  setSelectedDocIds([]);
+                  setLastClickedDocId(null);
+                  setSelectedDocDetail(null);
+                }}
                 onOpenDocument={handleOpenDocumentTab}
                 onRenameDocument={handleRenameDocument}
                 onPrintDocument={handlePrintDocument}
@@ -2359,7 +2357,7 @@ export function App() {
                 onReextractText={handleReextractText}
                 onDeleteDocument={handleDeleteDocument}
               />
-            ))}
+            ) : null)}
         </main>
       ) : (
         <main className="viewer-shell">
@@ -2606,8 +2604,17 @@ export function App() {
           }
         }}
         onOpenSettings={() => setShowAiModal(true)}
-        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onToggleTheme={toggleLightDarkMode}
       />
+
+      {/* Live Design & Styling Studio Slide-Over Drawer */}
+      {showDesignStudio && (
+        <DesignStudioModal
+          design={design}
+          onChange={setDesign}
+          onClose={() => setShowDesignStudio(false)}
+        />
+      )}
 
       {/* Touch ID / PIN Full-Screen Vault Lock Overlay */}
       {securityStatus?.app_locked && (
